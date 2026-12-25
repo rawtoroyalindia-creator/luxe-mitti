@@ -276,8 +276,10 @@ const CATALOG: BuildItem[] = [
     category: "table" as Category,
     color: color as string,
     shape: shape as BuildItem["shape"],
-texture: String(name).includes("Wood") || String(name).includes("Walnut") ? ("wood" as const) : ("marble" as const),    pro: pro as boolean,
+    texture: String(name).includes("Wood") || String(name).includes("Walnut") ? ("wood" as const) : ("marble" as const),
+    pro: pro as boolean,
   })),
+
   // 36 TREES & GARDEN PLANTS
   ...[
     ["Olive Indoor Tree", "#5f7054", "tall", false],
@@ -626,7 +628,7 @@ export default function StudioPage() {
         cushion.position.set(-0.22, 0.5, -0.14);
         cushion.rotation.x = -0.2;
         group.add(seat, back, base, cushion);
-    } else if (item.category === "bed") {
+      } else if (item.category === "bed") {
         const whiteSheet = new THREE.MeshStandardMaterial({ color: "#f5f1ea", roughness: 0.88 });
         const woodLeg = new THREE.MeshStandardMaterial({ color: "#4a3324", roughness: 0.55 });
 
@@ -743,7 +745,8 @@ export default function StudioPage() {
       }
 
       group.position.set(x, 0, z);
-      group.rotation.y = (deg * Math.PI) / 180;
+      const normalizedDeg = ((deg % 360) + 360) % 360;
+      group.rotation.y = THREE.MathUtils.degToRad(normalizedDeg);
       group.traverse((c) => { c.userData.rootGroup = group; });
       return group;
     };
@@ -846,6 +849,22 @@ export default function StudioPage() {
     setSelectedItem(item);
   };
 
+  const handleUndo = () => {
+    const scene = sceneRef.current;
+    if (!scene || placedObjectsRef.current.length === 0) return;
+    const lastObj = placedObjectsRef.current.pop();
+    if (lastObj) {
+      scene.remove(lastObj);
+    }
+    setPlacedCount(placedObjectsRef.current.length);
+  };
+
+  const handleClear = () => {
+    placedObjectsRef.current.forEach((o) => sceneRef.current?.remove(o));
+    placedObjectsRef.current = [];
+    setPlacedCount(0);
+  };
+
   const handleExport1080p = () => {
     const renderer = rendererRef.current;
     const scene = sceneRef.current;
@@ -903,14 +922,19 @@ export default function StudioPage() {
           </button>
 
           <button
-            onClick={() => {
-              placedObjectsRef.current.forEach((o) => sceneRef.current?.remove(o));
-              placedObjectsRef.current = [];
-              setPlacedCount(0);
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8]"
+            onClick={handleUndo}
+            disabled={placedCount === 0}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8] disabled:opacity-40"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Clear
+            <RotateCcw className="w-3.5 h-3.5" /> Undo
+          </button>
+
+          <button
+            onClick={handleClear}
+            disabled={placedCount === 0}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8] disabled:opacity-40"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Clear
           </button>
 
           <button

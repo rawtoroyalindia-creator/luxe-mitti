@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Playfair_Display, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-import ThemeSky from "../components/layout/ThemeSky";
 import Script from "next/script";
 
 const playfair = Playfair_Display({
@@ -38,7 +37,6 @@ return (
         />
       </head>
       <body className="font-sans bg-[#faf6f0] text-[#2c241d] antialiased overflow-x-hidden">
-        <ThemeSky />
         {children}
       </body>
     </html>

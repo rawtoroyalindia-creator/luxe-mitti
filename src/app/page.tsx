@@ -19,21 +19,25 @@ const features = [
     icon: Cuboid,
     title: "3D Room Studio",
     desc: "Step into an interactive 3D space and customize ceilings, doors, chandeliers, and furniture A to Z.",
+    href: "/studio",
   },
   {
     icon: Lightbulb,
     title: "Mood & Lighting",
     desc: "Switch effortlessly between warm golden daylight, ambient candles, and cinematic night lighting.",
+    href: "/studio",
   },
   {
     icon: Palette,
     title: "Curated Aesthetics",
     desc: "Explore creamy minimalist palettes, marble finishes, and bespoke luxury textures.",
+    href: "/portfolio",
   },
   {
     icon: Download,
     title: "Save & Export",
     desc: "Save your progress anytime to continue later and download high-resolution renders of your design.",
+    href: "/studio",
   },
 ];
 
@@ -85,7 +89,7 @@ export default function HomePage() {
             className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full luxury-glass text-xs font-medium tracking-widest uppercase text-[#a6823f] mb-8"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Bespoke Interior Architecture & 3D Studio
+            All-in-One 3D Interior Design Platform
           </motion.div>
 
           <motion.h1
@@ -95,8 +99,8 @@ export default function HomePage() {
             className="text-4xl sm:text-6xl md:text-7xl font-semibold tracking-tight leading-[1.1] text-[#2c241d]"
             style={{ fontFamily: "var(--font-playfair), serif" }}
           >
-            Craft Your Dream Space in{" "}
-            <span className="text-[#c6a15b] italic">Timeless Luxury</span>
+            Design, Explore & Create in{" "}
+            <span className="text-[#c6a15b] italic">3D Luxury</span>
           </motion.h1>
 
           <motion.p
@@ -105,9 +109,9 @@ export default function HomePage() {
             transition={{ duration: 0.8, delay: 0.25 }}
             className="mt-6 text-base sm:text-lg text-[#6e5f52] max-w-2xl mx-auto leading-relaxed"
           >
-            Discover curated creamy-minimalist room designs or launch our
-            interactive 3D Studio to build ceilings, lighting, doors, and decor
-            from scratch.
+            Your complete creative hub to explore curated AI interior prompts,
+            customize rooms in our interactive 3D Studio, and download
+            high-resolution luxury concepts.
           </motion.p>
 
           <motion.div
@@ -135,32 +139,45 @@ export default function HomePage() {
 
       {/* Features Grid */}
       <section className="max-w-7xl mx-auto px-6 md:px-10 py-16">
+        <div className="flex items-center justify-between mb-8">
+          <p className="text-xs uppercase tracking-widest text-[#a6823f] font-medium">
+            Studio Features
+          </p>
+          <Link
+            href="/portfolio"
+            className="text-sm font-medium text-[#a6823f] hover:text-[#2c241d] inline-flex items-center gap-1 transition-colors"
+          >
+            View All <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {features.map((item, idx) => {
             const Icon = item.icon;
             return (
-              <motion.div
-                key={item.title}
-                initial={{ opacity: 0, y: 28 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
-                transition={{ duration: 0.6, delay: idx * 0.1 }}
-                whileHover={{ y: -6 }}
-                className="p-7 rounded-3xl luxury-glass shadow-[0_8px_30px_rgba(44,36,29,0.04)] hover:shadow-[0_16px_40px_rgba(198,161,91,0.14)] transition-shadow duration-300"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-[#f0e6d8] flex items-center justify-center text-[#a6823f] mb-5">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <h3
-                  className="text-xl font-semibold text-[#2c241d] mb-2"
-                  style={{ fontFamily: "var(--font-playfair), serif" }}
+              <Link key={item.title} href={item.href} className="block h-full">
+                <motion.div
+                  initial={{ opacity: 0, y: 28 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.6, delay: idx * 0.1 }}
+                  whileHover={{ y: -6 }}
+                  className="h-full p-7 rounded-3xl luxury-glass shadow-[0_8px_30px_rgba(44,36,29,0.04)] hover:shadow-[0_16px_40px_rgba(198,161,91,0.14)] transition-shadow duration-300 cursor-pointer"
                 >
-                  {item.title}
-                </h3>
-                <p className="text-sm text-[#6e5f52] leading-relaxed">
-                  {item.desc}
-                </p>
-              </motion.div>
+                  <div className="w-12 h-12 rounded-2xl bg-[#f0e6d8] flex items-center justify-center text-[#a6823f] mb-5">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3
+                    className="text-xl font-semibold text-[#2c241d] mb-2"
+                    style={{ fontFamily: "var(--font-playfair), serif" }}
+                  >
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-[#6e5f52] leading-relaxed">
+                    {item.desc}
+                  </p>
+                </motion.div>
+              </Link>
             );
           })}
         </div>
