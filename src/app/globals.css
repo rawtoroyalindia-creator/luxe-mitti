@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  --bg-cream: #faf6f0;
+  --bg-ivory: #fffdf9;
+  --bg-sand: #f0e6d8;
+  --text-espresso: #2c241d;
+  --text-muted: #6e5f52;
+  --accent-gold: #c6a15b;
+  --accent-gold-dark: #a6823f;
+  --border-soft: #e6d9c6;
+}
+
+* {
+  box-sizing: border-box;
+  scroll-behavior: smooth;
+}
+
+html,
+body {
+  background-color: var(--bg-cream);
+  color: var(--text-espresso);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Luxury creamy scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-cream);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent-gold);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-gold-dark);
+}
+
+/* Soft glassmorphism utility for luxury cards & navbar */
+.luxury-glass {
+  background: rgba(255, 253, 249, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(198, 161, 91, 0.25);
+}
+
+/* Subtle gold shimmer effect for premium buttons */
+.gold-gradient {
+  background: linear-gradient(135deg, #c6a15b 0%, #e0c385 50%, #a6823f 100%);
+}
+html.night-sky body {
+  background-color: #070b1a;
+  color: #f5ede1;
+}
+
+html.night-sky .luxury-glass {
+  background: rgba(15, 23, 48, 0.72) !important;
+  border-color: rgba(198, 161, 91, 0.28) !important;
+  color: #f5ede1;
+}
