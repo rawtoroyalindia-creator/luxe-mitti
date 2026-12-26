@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -10,6 +10,8 @@ import {
   Lock,
   Trash2,
   RotateCcw,
+  RotateCw,
+  Redo2,
   Layers,
   Square,
   Frame,
@@ -20,10 +22,21 @@ import {
   X,
   Check,
   Sparkles,
-  RotateCw,
+  Eye,
 } from "lucide-react";
 
-type Category = "glass" | "wall" | "floor" | "ceiling" | "lamp" | "sofa" | "bed" | "table" | "plant";
+type Category =
+  | "glass"
+  | "wall"
+  | "floor"
+  | "ceiling"
+  | "lamp"
+  | "sofa"
+  | "bed"
+  | "table"
+  | "plant";
+
+type GraphicsQuality = "low" | "medium" | "high";
 
 type BuildItem = {
   id: string;
@@ -36,6 +49,21 @@ type BuildItem = {
   texture?: "solid" | "marble" | "wood" | "fabric" | "stone";
   pro?: boolean;
 };
+
+type PlacedObjectData = {
+  id: string;
+  itemId: string;
+  position: { x: number; y: number; z: number };
+  rotationDeg: number;
+  color: string;
+};
+
+type HistoryAction =
+  | { type: "add"; obj: PlacedObjectData }
+  | { type: "remove"; obj: PlacedObjectData }
+  | { type: "clear"; objs: PlacedObjectData[] };
+
+const STORAGE_KEY = "luxe_mitti_studio_scene_v2";
 
 // --- 56 LUXURY WALL COLORS ---
 const WALL_PALETTE: [string, string, boolean?][] = [
@@ -66,7 +94,7 @@ const WALL_PALETTE: [string, string, boolean?][] = [
   ["Ivory Metallic", "#e3dac9", true], ["Platinum Silk", "#c8c6c1", true],
 ];
 
-// --- 30 FLOOR & CEILING MATERIALS/SHAPES ---
+// --- FLOOR & CEILING MATERIALS ---
 const FLOOR_MATERIALS: [string, string, BuildItem["texture"], number, number, boolean?][] = [
   ["Ivory Marble", "#efeae1", "marble", 0.14, 0.08],
   ["Warm Oak Wood", "#a47e54", "wood", 0.58, 0.04],
@@ -113,7 +141,7 @@ const CATALOG: BuildItem[] = [
     pro: !!pro,
   })),
 
-  // 30 WINDOWS & GLASS (15 styles × 2 frame styles)
+  // 30 WINDOWS & GLASS
   ...GLASS_TYPES.map(([name, color, shape, pro], i) => ({
     id: `g-${i}`,
     name,
@@ -135,18 +163,18 @@ const CATALOG: BuildItem[] = [
     pro: i > 2 ? true : !!pro,
   })),
 
-  // 36 FLOORS (Square, Round, Hex variations)
+  // 36 FLOORS
   ...FLOOR_MATERIALS.flatMap(([name, color, texture, roughness, metalness, pro], i) => [
     { id: `f-sq-${i}`, name: `${name} (Square)`, category: "floor" as Category, color, texture, shape: "square" as const, roughness, metalness, pro: !!pro },
     { id: `f-rd-${i}`, name: `${name} (Round)`, category: "floor" as Category, color, texture, shape: "round" as const, roughness, metalness, pro: !!pro },
     { id: `f-hx-${i}`, name: `${name} (Hex)`, category: "floor" as Category, color, texture, shape: "hex" as const, roughness, metalness, pro: i >= 3 ? true : !!pro },
   ]),
 
-  // 18 CEILINGS (Flat, Coffered, Round Dome)
+  // 18 CEILINGS / ROOFS
   ...FLOOR_MATERIALS.slice(0, 6).flatMap(([name, color], i) => [
-    { id: `c-sq-${i}`, name: `Cove ${name}`, category: "ceiling" as Category, color, shape: "square" as const, roughness: 0.78, pro: i >= 3 },
+    { id: `c-sq-${i}`, name: `Roof ${name}`, category: "ceiling" as Category, color, shape: "square" as const, roughness: 0.78, pro: i >= 3 },
     { id: `c-rd-${i}`, name: `Round Dome ${name}`, category: "ceiling" as Category, color, shape: "round" as const, roughness: 0.65, pro: true },
-    { id: `c-hx-${i}`, name: `Tray ${name}`, category: "ceiling" as Category, color, shape: "hex" as const, roughness: 0.7, pro: true },
+    { id: `c-hx-${i}`, name: `Tray Roof ${name}`, category: "ceiling" as Category, color, shape: "hex" as const, roughness: 0.7, pro: true },
   ]),
 
   // 20 LUXURY LAMPS
@@ -276,7 +304,10 @@ const CATALOG: BuildItem[] = [
     category: "table" as Category,
     color: color as string,
     shape: shape as BuildItem["shape"],
-    texture: String(name).includes("Wood") || String(name).includes("Walnut") ? ("wood" as const) : ("marble" as const),
+    texture:
+      String(name).includes("Wood") || String(name).includes("Walnut")
+        ? ("wood" as const)
+        : ("marble" as const),
     pro: pro as boolean,
   })),
 
@@ -328,11 +359,13 @@ const CATALOG: BuildItem[] = [
   })),
 ];
 
+const CATALOG_MAP = new Map<string, BuildItem>(CATALOG.map((i) => [i.id, i]));
+
 const CATEGORIES: { id: Category; label: string; icon: typeof Layers }[] = [
   { id: "glass", label: "Glass & Windows", icon: Frame },
   { id: "wall", label: "Wall Colors", icon: Square },
   { id: "floor", label: "Floors", icon: Layers },
-  { id: "ceiling", label: "Ceilings", icon: Sparkles },
+  { id: "ceiling", label: "Roofs & Ceilings", icon: Sparkles },
   { id: "lamp", label: "Luxury Lamps", icon: Lamp },
   { id: "sofa", label: "Sofas", icon: Armchair },
   { id: "bed", label: "Beds", icon: Armchair },
@@ -340,8 +373,10 @@ const CATEGORIES: { id: Category; label: string; icon: typeof Layers }[] = [
   { id: "plant", label: "Trees & Plants", icon: Trees },
 ];
 
-// Procedural Canvas Texture generator for realistic marble/wood/fabric look
-function makeTexture(type: BuildItem["texture"], hex: string): THREE.CanvasTexture | null {
+function makeTexture(
+  type: BuildItem["texture"],
+  hex: string
+): THREE.CanvasTexture | null {
   if (!type || type === "solid") return null;
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -360,9 +395,12 @@ function makeTexture(type: BuildItem["texture"], hex: string): THREE.CanvasTextu
       ctx.beginPath();
       ctx.moveTo(Math.random() * size, 0);
       ctx.bezierCurveTo(
-        Math.random() * size, size * 0.35,
-        Math.random() * size, size * 0.65,
-        Math.random() * size, size
+        Math.random() * size,
+        size * 0.35,
+        Math.random() * size,
+        size * 0.65,
+        Math.random() * size,
+        size
       );
       ctx.stroke();
     }
@@ -370,13 +408,18 @@ function makeTexture(type: BuildItem["texture"], hex: string): THREE.CanvasTextu
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(0, size * 0.4);
-    ctx.bezierCurveTo(size * 0.3, size * 0.2, size * 0.7, size * 0.8, size, size * 0.5);
+    ctx.bezierCurveTo(
+      size * 0.3,
+      size * 0.2,
+      size * 0.7,
+      size * 0.8,
+      size,
+      size * 0.5
+    );
     ctx.stroke();
   } else if (type === "wood") {
     ctx.fillStyle = "rgba(0,0,0,0.08)";
-    for (let y = 0; y < size; y += 6) {
-      ctx.fillRect(0, y, size, 1.5);
-    }
+    for (let y = 0; y < size; y += 6) ctx.fillRect(0, y, size, 1.5);
     ctx.strokeStyle = "rgba(255,255,255,0.07)";
     for (let y = 0; y < size; y += 32) {
       ctx.beginPath();
@@ -386,7 +429,8 @@ function makeTexture(type: BuildItem["texture"], hex: string): THREE.CanvasTextu
     }
   } else if (type === "stone") {
     for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)";
+      ctx.fillStyle =
+        i % 2 === 0 ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)";
       ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
     }
   } else if (type === "fabric") {
@@ -403,37 +447,451 @@ function makeTexture(type: BuildItem["texture"], hex: string): THREE.CanvasTextu
   return tex;
 }
 
+function disposeObject3D(obj: THREE.Object3D) {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry?.dispose();
+      const mats = Array.isArray(child.material)
+        ? child.material
+        : [child.material];
+      mats.forEach((m) => {
+        if (m && "map" in m && m.map) (m.map as THREE.Texture).dispose();
+        m?.dispose();
+      });
+    }
+  });
+}
+
+// Build an independent 3D object whose local bottom always rests at y = 0
+function createBuildObject(
+  item: BuildItem,
+  colorOverride?: string,
+  isGhost = false
+): THREE.Group {
+  const group = new THREE.Group();
+  const baseColor = colorOverride || item.color;
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: "#c6a15b",
+    roughness: 0.22,
+    metalness: 0.9,
+    transparent: isGhost,
+    opacity: isGhost ? 0.45 : 1,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: "#201e1c",
+    roughness: 0.35,
+    metalness: 0.78,
+    transparent: isGhost,
+    opacity: isGhost ? 0.45 : 1,
+  });
+  const tex = isGhost ? null : makeTexture(item.texture, baseColor);
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: tex ? "#ffffff" : baseColor,
+    map: tex ?? undefined,
+    roughness: item.roughness ?? 0.6,
+    metalness: item.metalness ?? 0.05,
+    transparent: isGhost,
+    opacity: isGhost ? 0.5 : 1,
+  });
+
+  if (item.category === "floor") {
+    let geo: THREE.BufferGeometry = new THREE.BoxGeometry(1.0, 0.08, 1.0);
+    if (item.shape === "round")
+      geo = new THREE.CylinderGeometry(0.5, 0.5, 0.08, 36);
+    if (item.shape === "hex")
+      geo = new THREE.CylinderGeometry(0.54, 0.54, 0.08, 6);
+    const mesh = new THREE.Mesh(geo, mainMat);
+    mesh.position.y = 0.04;
+    mesh.receiveShadow = !isGhost;
+    group.add(mesh);
+  } else if (item.category === "ceiling") {
+    // Roof / Ceiling rests at local y = 0 so it can sit cleanly atop ANY wall height
+    // and also act as a valid support surface for new walls/floors above it!
+    let geo: THREE.BufferGeometry = new THREE.BoxGeometry(1.0, 0.14, 1.0);
+    if (item.shape === "round")
+      geo = new THREE.CylinderGeometry(0.52, 0.52, 0.14, 36);
+    if (item.shape === "hex")
+      geo = new THREE.CylinderGeometry(0.56, 0.56, 0.14, 6);
+    const slab = new THREE.Mesh(geo, mainMat);
+    slab.position.y = 0.07;
+    slab.castShadow = !isGhost;
+    slab.receiveShadow = !isGhost;
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.02, 1.0),
+      goldMat
+    );
+    trim.position.y = 0.14;
+    group.add(slab, trim);
+  } else if (item.category === "wall") {
+    // Clean rectangular architectural wall — no protruding cross/plus geometry
+    const panel = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 2.0, 0.14),
+      mainMat
+    );
+    panel.position.y = 1.0;
+    panel.castShadow = !isGhost;
+    panel.receiveShadow = !isGhost;
+    const baseboard = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.06, 0.15),
+      goldMat
+    );
+    baseboard.position.y = 0.03;
+    const crown = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.05, 0.15),
+      goldMat
+    );
+    crown.position.y = 1.975;
+    group.add(panel, baseboard, crown);
+  } else if (item.category === "glass") {
+    const frameMat = item.name.includes("Gold") ? goldMat : darkMat;
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: baseColor,
+      transparent: true,
+      opacity: isGhost ? 0.35 : item.name.includes("Frosted") ? 0.68 : 0.32,
+      roughness: item.roughness ?? 0.05,
+      metalness: item.metalness ?? 0.15,
+      clearcoat: 1,
+      reflectivity: 0.95,
+    });
+    if (item.shape === "round") {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.42, 0.04, 16, 36),
+        frameMat
+      );
+      ring.position.y = 1.0;
+      const pane = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.41, 0.41, 0.04, 36),
+        glassMat
+      );
+      pane.rotation.x = Math.PI / 2;
+      pane.position.y = 1.0;
+      group.add(ring, pane);
+    } else {
+      const h = item.shape === "tall" ? 2.0 : 1.9;
+      const pane = new THREE.Mesh(
+        new THREE.BoxGeometry(0.92, h - 0.1, 0.04),
+        glassMat
+      );
+      pane.position.y = h / 2;
+      const top = new THREE.Mesh(
+        new THREE.BoxGeometry(1.0, 0.06, 0.1),
+        frameMat
+      );
+      top.position.y = h - 0.03;
+      const bot = top.clone();
+      bot.position.y = 0.03;
+      const left = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, h, 0.1),
+        frameMat
+      );
+      left.position.set(-0.47, h / 2, 0);
+      const right = left.clone();
+      right.position.x = 0.47;
+      group.add(pane, top, bot, left, right);
+    }
+  } else if (item.category === "lamp") {
+    const bulb = new THREE.MeshStandardMaterial({
+      color: "#fff4d6",
+      emissive: "#ffd27d",
+      emissiveIntensity: isGhost ? 0.5 : 1.8,
+      transparent: isGhost,
+      opacity: isGhost ? 0.5 : 1,
+    });
+    if (
+      item.name.includes("Chandelier") ||
+      item.name.includes("Pendant") ||
+      item.name.includes("Ring") ||
+      item.name.includes("Halo")
+    ) {
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.22, 0.05, 24),
+        goldMat
+      );
+      base.position.y = 0.025;
+      const rod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.02, 0.7, 12),
+        goldMat
+      );
+      rod.position.y = 0.37;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.32, 0.03, 14, 36),
+        goldMat
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.72;
+      group.add(base, rod, ring);
+      if (!isGhost) {
+        const light = new THREE.PointLight("#ffd691", 1.6, 6, 1.6);
+        light.position.y = 0.65;
+        group.add(light);
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.055), bulb);
+        c.position.set(Math.cos(a) * 0.32, 0.68, Math.sin(a) * 0.32);
+        group.add(c);
+      }
+    } else {
+      const h = item.shape === "tall" ? 1.45 : 0.55;
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.2, 0.07, 24),
+        goldMat
+      );
+      base.position.y = 0.035;
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.025, 0.025, h, 16),
+        goldMat
+      );
+      pole.position.y = h / 2 + 0.05;
+      const shade = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.22, 0.24, 24),
+        bulb
+      );
+      shade.position.y = h + 0.1;
+      group.add(base, pole, shade);
+      if (!isGhost) {
+        const light = new THREE.PointLight("#ffd691", 1.2, 5, 1.8);
+        light.position.y = h + 0.12;
+        group.add(light);
+      }
+    }
+  } else if (item.category === "sofa") {
+    const seat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.94, 0.34, 0.72),
+      mainMat
+    );
+    seat.position.y = 0.24;
+    seat.castShadow = !isGhost;
+    const back = new THREE.Mesh(
+      new THREE.BoxGeometry(0.94, 0.5, 0.18),
+      mainMat
+    );
+    back.position.set(0, 0.56, -0.27);
+    back.castShadow = !isGhost;
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.07, 0.68),
+      goldMat
+    );
+    base.position.y = 0.035;
+    const cushion = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.09),
+      new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.9 })
+    );
+    cushion.position.set(-0.22, 0.5, -0.14);
+    cushion.rotation.x = -0.2;
+    group.add(seat, back, base, cushion);
+  } else if (item.category === "bed") {
+    const whiteSheet = new THREE.MeshStandardMaterial({
+      color: "#f5f1ea",
+      roughness: 0.88,
+      transparent: isGhost,
+      opacity: isGhost ? 0.5 : 1,
+    });
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.16, 1.18),
+      mainMat
+    );
+    base.position.y = 0.08;
+    const mattress = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.24, 1.08),
+      whiteSheet
+    );
+    mattress.position.y = 0.26;
+    mattress.castShadow = !isGhost;
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.6, 0.1),
+      mainMat
+    );
+    head.position.set(0, 0.42, -0.54);
+    const pillowL = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.1, 0.2),
+      mainMat
+    );
+    pillowL.position.set(-0.22, 0.42, -0.34);
+    const pillowR = pillowL.clone();
+    pillowR.position.x = 0.22;
+    group.add(base, mattress, head, pillowL, pillowR);
+  } else if (item.category === "table") {
+    if (item.name.includes("Ottoman") || item.name.includes("Pouf")) {
+      const pouf = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.34, 0.36, 0.34, 28),
+        mainMat
+      );
+      pouf.position.y = 0.17;
+      pouf.castShadow = !isGhost;
+      group.add(pouf);
+    } else {
+      const topGeo =
+        item.shape === "square"
+          ? new THREE.BoxGeometry(0.84, 0.06, 0.84)
+          : item.shape === "hex"
+          ? new THREE.CylinderGeometry(0.46, 0.46, 0.06, 6)
+          : new THREE.CylinderGeometry(0.44, 0.44, 0.06, 36);
+      const top = new THREE.Mesh(topGeo, mainMat);
+      top.position.y = 0.38;
+      top.castShadow = !isGhost;
+      const leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.26, 0.35, 24),
+        goldMat
+      );
+      leg.position.y = 0.175;
+      leg.castShadow = !isGhost;
+      group.add(top, leg);
+    }
+  } else if (item.category === "plant") {
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.15, 0.28, 20),
+      new THREE.MeshStandardMaterial({
+        color: "#dfd5c7",
+        roughness: 0.6,
+        transparent: isGhost,
+        opacity: isGhost ? 0.5 : 1,
+      })
+    );
+    pot.position.y = 0.14;
+    pot.castShadow = !isGhost;
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        0.03,
+        0.045,
+        item.shape === "tall" ? 0.78 : 0.35,
+        10
+      ),
+      new THREE.MeshStandardMaterial({ color: "#6b4c35", roughness: 0.9 })
+    );
+    trunk.position.y = item.shape === "tall" ? 0.62 : 0.38;
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: baseColor,
+      roughness: 0.75,
+      transparent: isGhost,
+      opacity: isGhost ? 0.5 : 1,
+    });
+    const crown = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(item.shape === "tall" ? 0.36 : 0.28, 1),
+      leafMat
+    );
+    crown.position.y = item.shape === "tall" ? 1.05 : 0.56;
+    crown.castShadow = !isGhost;
+    group.add(pot, trunk, crown);
+  }
+
+  group.traverse((c) => {
+    c.userData.rootGroup = group;
+  });
+  return group;
+}
+
 export default function StudioPage() {
   const mountRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const placedObjectsRef = useRef<THREE.Object3D[]>([]);
+  const controlsRef = useRef<OrbitControls | null>(null);
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
   const sunRef = useRef<THREE.DirectionalLight | null>(null);
+  const groundRef = useRef<THREE.Mesh | null>(null);
+  const ghostRef = useRef<THREE.Group | null>(null);
+
+  // Map from unique object ID -> Three.js Group
+  const meshMapRef = useRef<Map<string, THREE.Group>>(new Map());
+  const dataRef = useRef<PlacedObjectData[]>([]);
+  const historyRef = useRef<HistoryAction[]>([]);
+  const redoRef = useRef<HistoryAction[]>([]);
 
   const [activeCategory, setActiveCategory] = useState<Category>("wall");
   const [selectedItem, setSelectedItem] = useState<BuildItem>(CATALOG[0]);
   const [rotationDeg, setRotationDeg] = useState(0);
   const [isNight, setIsNight] = useState(false);
   const [isDeleteMode, setIsDeleteMode] = useState(false);
+  const [quality, setQuality] = useState<GraphicsQuality>("medium");
   const [placedCount, setPlacedCount] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
   const [proFeatureName, setProFeatureName] = useState("");
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("yearly");
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
+    "yearly"
+  );
 
   const selectedItemRef = useRef(selectedItem);
   const rotationRef = useRef(rotationDeg);
   const isDeleteModeRef = useRef(isDeleteMode);
-  useEffect(() => { selectedItemRef.current = selectedItem; }, [selectedItem]);
-  useEffect(() => { rotationRef.current = rotationDeg; }, [rotationDeg]);
-  useEffect(() => { isDeleteModeRef.current = isDeleteMode; }, [isDeleteMode]);
+  useEffect(() => {
+    selectedItemRef.current = selectedItem;
+  }, [selectedItem]);
+  useEffect(() => {
+    rotationRef.current = rotationDeg;
+  }, [rotationDeg]);
+  useEffect(() => {
+    isDeleteModeRef.current = isDeleteMode;
+  }, [isDeleteMode]);
 
   const visibleItems = useMemo(
     () => CATALOG.filter((i) => i.category === activeCategory),
     [activeCategory]
   );
 
+  const persistScene = useCallback(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(dataRef.current));
+    } catch {
+      // Ignore storage quota errors
+    }
+    setPlacedCount(dataRef.current.length);
+    setCanUndo(historyRef.current.length > 0);
+    setCanRedo(redoRef.current.length > 0);
+  }, []);
+
+  const mountObject = useCallback((data: PlacedObjectData) => {
+    const scene = sceneRef.current;
+    const item = CATALOG_MAP.get(data.itemId);
+    if (!scene || !item) return;
+
+    const group = createBuildObject(item, data.color, false);
+    group.position.set(data.position.x, data.position.y, data.position.z);
+    group.rotation.y = THREE.MathUtils.degToRad(
+      ((data.rotationDeg % 360) + 360) % 360
+    );
+    group.userData.objectId = data.id;
+    group.userData.itemId = data.itemId;
+    group.traverse((c) => {
+      c.userData.objectId = data.id;
+    });
+
+    scene.add(group);
+    meshMapRef.current.set(data.id, group);
+  }, []);
+
+  const unmountObject = useCallback((id: string) => {
+    const scene = sceneRef.current;
+    const group = meshMapRef.current.get(id);
+    if (scene && group) {
+      scene.remove(group);
+      disposeObject3D(group);
+      meshMapRef.current.delete(id);
+    }
+  }, []);
+
+  // Update Ghost Preview whenever selectedItem or rotation changes
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (ghostRef.current) {
+      scene.remove(ghostRef.current);
+      disposeObject3D(ghostRef.current);
+      ghostRef.current = null;
+    }
+    if (isDeleteMode) return;
+    const ghost = createBuildObject(selectedItem, selectedItem.color, true);
+    ghost.visible = false;
+    ghost.rotation.y = THREE.MathUtils.degToRad(
+      ((rotationDeg % 360) + 360) % 360
+    );
+    scene.add(ghost);
+    ghostRef.current = ghost;
+  }, [selectedItem, rotationDeg, isDeleteMode]);
+
+  // Main Three.js Scene Init
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -446,7 +904,7 @@ export default function StudioPage() {
       45,
       container.clientWidth / container.clientHeight,
       0.1,
-      120
+      500
     );
     camera.position.set(8.5, 6.8, 9.5);
     cameraRef.current = camera;
@@ -455,10 +913,12 @@ export default function StudioPage() {
       antialias: true,
       preserveDrawingBuffer: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = quality !== "low";
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(
+      quality === "low" ? 1 : Math.min(window.devicePixelRatio, quality === "high" ? 2 : 1.5)
+    );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     container.appendChild(renderer.domElement);
@@ -470,291 +930,169 @@ export default function StudioPage() {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    controls.maxPolarAngle = Math.PI - 0.02;
     controls.minDistance = 2;
-    controls.maxDistance = 22;
+    controls.maxDistance = 120;
     controls.update();
+    controlsRef.current = controls;
 
     const ambient = new THREE.AmbientLight("#fff8ec", 0.55);
     scene.add(ambient);
     ambientRef.current = ambient;
 
     const sun = new THREE.DirectionalLight("#fff1d4", 1.9);
-    sun.position.set(9, 13, 7);
+    sun.position.set(10, 16, 8);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -9;
-    sun.shadow.camera.right = 9;
-    sun.shadow.camera.top = 9;
-    sun.shadow.camera.bottom = -9;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -12;
+    sun.shadow.camera.right = 12;
+    sun.shadow.camera.top = 12;
+    sun.shadow.camera.bottom = -12;
     sun.shadow.bias = -0.0004;
     scene.add(sun);
     sunRef.current = sun;
 
-    // Empty 10x10 Grid Ground
-    const grid = new THREE.GridHelper(10, 10, "#b88d3b", "#cfc3b0");
+    const grid = new THREE.GridHelper(24, 24, "#2f4f28", "#6d9460");
     grid.position.y = 0.005;
     scene.add(grid);
 
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(10, 10),
-      new THREE.MeshStandardMaterial({ color: "#e5dccd", roughness: 0.94 })
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ color: "#4f7942", roughness: 0.95 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
+    groundRef.current = ground;
 
-    const buildObject = (item: BuildItem, x: number, z: number, deg: number): THREE.Object3D => {
-      const group = new THREE.Group();
-      const goldMat = new THREE.MeshStandardMaterial({ color: "#c6a15b", roughness: 0.22, metalness: 0.9 });
-      const darkMat = new THREE.MeshStandardMaterial({ color: "#201e1c", roughness: 0.35, metalness: 0.78 });
-      const tex = makeTexture(item.texture, item.color);
-      const mainMat = new THREE.MeshStandardMaterial({
-        color: tex ? "#ffffff" : item.color,
-        map: tex ?? undefined,
-        roughness: item.roughness ?? 0.6,
-        metalness: item.metalness ?? 0.05,
-      });
+    // Create the initial placement preview after the scene exists. The
+    // selection effect runs before scene initialization on the first render.
+    const initialGhost = createBuildObject(selectedItemRef.current, selectedItemRef.current.color, true);
+    initialGhost.visible = false;
+    initialGhost.rotation.y = THREE.MathUtils.degToRad(rotationRef.current);
+    scene.add(initialGhost);
+    ghostRef.current = initialGhost;
 
-      if (item.category === "floor") {
-        let geo: THREE.BufferGeometry = new THREE.BoxGeometry(0.99, 0.08, 0.99);
-        if (item.shape === "round") geo = new THREE.CylinderGeometry(0.5, 0.5, 0.08, 36);
-        if (item.shape === "hex") geo = new THREE.CylinderGeometry(0.54, 0.54, 0.08, 6);
-        const mesh = new THREE.Mesh(geo, mainMat);
-        mesh.position.y = 0.04;
-        mesh.receiveShadow = true;
-        group.add(mesh);
-      } else if (item.category === "ceiling") {
-        let geo: THREE.BufferGeometry = new THREE.BoxGeometry(1.0, 0.12, 1.0);
-        if (item.shape === "round") geo = new THREE.CylinderGeometry(0.55, 0.55, 0.12, 36);
-        if (item.shape === "hex") geo = new THREE.CylinderGeometry(0.58, 0.58, 0.12, 6);
-        const slab = new THREE.Mesh(geo, mainMat);
-        slab.position.y = 2.05;
-        slab.castShadow = true;
-        slab.receiveShadow = true;
-        const glow = new THREE.Mesh(
-          new THREE.BoxGeometry(0.75, 0.02, 0.75),
-          new THREE.MeshBasicMaterial({ color: "#ffe7b5" })
-        );
-        glow.position.y = 1.98;
-        group.add(slab, glow);
-      } else if (item.category === "wall") {
-        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.99, 1.95, 0.14), mainMat);
-        panel.position.y = 0.975;
-        panel.castShadow = true;
-        panel.receiveShadow = true;
-        const trimBottom = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 0.16), goldMat);
-        trimBottom.position.y = 0.04;
-        const trimTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 0.16), goldMat);
-        trimTop.position.y = 1.95;
-        group.add(panel, trimBottom, trimTop);
-
-        if (item.shape === "arch") {
-          const archRim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.03, 12, 28, Math.PI), goldMat);
-          archRim.position.set(0, 1.25, 0.08);
-          group.add(archRim);
+    // Load saved scene from localStorage
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as PlacedObjectData[];
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((d) =>
+            d && typeof d.id === "string" && typeof d.itemId === "string" &&
+            CATALOG_MAP.has(d.itemId) && d.position &&
+            Number.isFinite(d.position.x) && Number.isFinite(d.position.y) &&
+            Number.isFinite(d.position.z) && Number.isFinite(d.rotationDeg) &&
+            typeof d.color === "string"
+          );
+          dataRef.current = valid;
+          valid.forEach((d) => mountObject(d));
+          setPlacedCount(valid.length);
         }
-      } else if (item.category === "glass") {
-        const frameMat = item.name.includes("Gold") ? goldMat : darkMat;
-        const glassMat = new THREE.MeshPhysicalMaterial({
-          color: item.color,
-          transparent: true,
-          opacity: item.name.includes("Frosted") ? 0.68 : 0.3,
-          roughness: item.roughness ?? 0.05,
-          metalness: item.metalness ?? 0.15,
-          clearcoat: 1,
-          reflectivity: 0.95,
-        });
-        if (item.shape === "round") {
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 16, 36), frameMat);
-          ring.position.y = 1.1;
-          const pane = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.04, 36), glassMat);
-          pane.rotation.x = Math.PI / 2;
-          pane.position.y = 1.1;
-          group.add(ring, pane);
-        } else {
-          const h = item.shape === "tall" ? 2.2 : 1.9;
-          const pane = new THREE.Mesh(new THREE.BoxGeometry(0.92, h - 0.1, 0.04), glassMat);
-          pane.position.y = h / 2;
-          const top = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 0.1), frameMat);
-          top.position.y = h - 0.03;
-          const bot = top.clone();
-          bot.position.y = 0.03;
-          const left = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.1), frameMat);
-          left.position.set(-0.47, h / 2, 0);
-          const right = left.clone();
-          right.position.x = 0.47;
-          group.add(pane, top, bot, left, right);
-        }
-      } else if (item.category === "lamp") {
-        const bulb = new THREE.MeshStandardMaterial({ color: "#fff4d6", emissive: "#ffd27d", emissiveIntensity: 1.9 });
-        if (item.name.includes("Chandelier") || item.name.includes("Pendant") || item.name.includes("Ring") || item.name.includes("Halo")) {
-          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.7, 12), goldMat);
-          rod.position.y = 1.75;
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.03, 14, 36), goldMat);
-          ring.rotation.x = Math.PI / 2;
-          ring.position.y = 1.4;
-          const light = new THREE.PointLight("#ffd691", 1.8, 6, 1.6);
-          light.position.y = 1.3;
-          group.add(rod, ring, light);
-          for (let i = 0; i < 8; i++) {
-            const a = (i / 8) * Math.PI * 2;
-            const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.055), bulb);
-            c.position.set(Math.cos(a) * 0.32, 1.34, Math.sin(a) * 0.32);
-            group.add(c);
-          }
-        } else {
-          const h = item.shape === "tall" ? 1.55 : 0.65;
-          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.07, 24), goldMat);
-          base.position.y = 0.035;
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, h, 16), goldMat);
-          pole.position.y = h / 2 + 0.05;
-          const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.24, 24), bulb);
-          shade.position.y = h + 0.1;
-          const light = new THREE.PointLight("#ffd691", 1.3, 5, 1.8);
-          light.position.y = h + 0.12;
-          group.add(base, pole, shade, light);
-        }
-      } else if (item.category === "sofa") {
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.34, 0.72), mainMat);
-        seat.position.y = 0.24;
-        seat.castShadow = true;
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.5, 0.18), mainMat);
-        back.position.set(0, 0.56, -0.27);
-        back.castShadow = true;
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.07, 0.68), goldMat);
-        base.position.y = 0.035;
-        const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.09), new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.9 }));
-        cushion.position.set(-0.22, 0.5, -0.14);
-        cushion.rotation.x = -0.2;
-        group.add(seat, back, base, cushion);
-      } else if (item.category === "bed") {
-        const whiteSheet = new THREE.MeshStandardMaterial({ color: "#f5f1ea", roughness: 0.88 });
-        const woodLeg = new THREE.MeshStandardMaterial({ color: "#4a3324", roughness: 0.55 });
-
-        if (item.shape === "round") {
-          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.65, 0.16, 36), mainMat);
-          base.position.y = 0.08;
-          const mattress = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.24, 36), whiteSheet);
-          mattress.position.y = 0.26;
-          mattress.castShadow = true;
-          const backArc = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.08, 12, 24, Math.PI), mainMat);
-          backArc.position.set(0, 0.45, -0.1);
-          backArc.rotation.y = Math.PI / 2;
-          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.22, 16), mainMat);
-          p1.rotation.z = Math.PI / 2;
-          p1.position.set(-0.18, 0.42, -0.25);
-          const p2 = p1.clone();
-          p2.position.x = 0.18;
-          group.add(base, mattress, backArc, p1, p2);
-        } else if (item.shape === "arch") {
-          const frame = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.16, 1.24), mainMat);
-          frame.position.y = 0.08;
-          const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.26, 1.14), whiteSheet);
-          mattress.position.y = 0.26;
-          mattress.castShadow = true;
-          const headRect = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.48, 0.1), mainMat);
-          headRect.position.set(0, 0.34, -0.57);
-          const headArch = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.1, 28, 1, false, 0, Math.PI), mainMat);
-          headArch.rotation.z = Math.PI / 2;
-          headArch.rotation.y = Math.PI / 2;
-          headArch.position.set(0, 0.58, -0.57);
-          const archRim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.025, 10, 28, Math.PI), goldMat);
-          archRim.position.set(0, 0.58, -0.52);
-          const pillowL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.2), mainMat);
-          pillowL.position.set(-0.22, 0.43, -0.38);
-          const pillowR = pillowL.clone();
-          pillowR.position.x = 0.22;
-          group.add(frame, mattress, headRect, headArch, archRim, pillowL, pillowR);
-        } else if (item.shape === "tall") {
-          const frame = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.16, 1.22), mainMat);
-          frame.position.y = 0.14;
-          const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.24, 1.12), whiteSheet);
-          mattress.position.y = 0.3;
-          mattress.castShadow = true;
-          const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.65, 0.08), mainMat);
-          head.position.set(0, 0.45, -0.56);
-          group.add(frame, mattress, head);
-
-          const postCoords = [[-0.48, -0.56], [0.48, -0.56], [-0.48, 0.56], [0.48, 0.56]];
-          postCoords.forEach(([px, pz]) => {
-            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.45, 12), goldMat);
-            post.position.set(px, 0.725, pz);
-            post.castShadow = true;
-            group.add(post);
-          });
-          const topBarF = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.04, 0.04), goldMat);
-          topBarF.position.set(0, 1.45, 0.56);
-          const topBarB = topBarF.clone();
-          topBarB.position.z = -0.56;
-          const topBarL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1.16), goldMat);
-          topBarL.position.set(-0.48, 1.45, 0);
-          const topBarR = topBarL.clone();
-          topBarR.position.x = 0.48;
-          group.add(topBarF, topBarB, topBarL, topBarR);
-        } else {
-          const base = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.12, 1.28), mainMat);
-          base.position.y = 0.18;
-          const legCoords = [[-0.45, -0.54], [0.45, -0.54], [-0.45, 0.54], [0.45, 0.54]];
-          legCoords.forEach(([lx, lz]) => {
-            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 0.12, 10), woodLeg);
-            leg.position.set(lx, 0.06, lz);
-            group.add(leg);
-          });
-          const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.24, 1.12), whiteSheet);
-          mattress.position.y = 0.34;
-          mattress.castShadow = true;
-          const head = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.58, 0.12), mainMat);
-          head.position.set(0, 0.45, -0.58);
-          const blanket = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.56), mainMat);
-          blanket.position.set(0, 0.35, 0.26);
-          group.add(base, mattress, head, blanket);
-        }
-      } else if (item.category === "table") {
-        if (item.name.includes("Ottoman") || item.name.includes("Pouf")) {
-          const pouf = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.34, 28), mainMat);
-          pouf.position.y = 0.17;
-          pouf.castShadow = true;
-          group.add(pouf);
-        } else {
-          const topGeo =
-            item.shape === "square"
-              ? new THREE.BoxGeometry(0.84, 0.06, 0.84)
-              : item.shape === "hex"
-              ? new THREE.CylinderGeometry(0.46, 0.46, 0.06, 6)
-              : new THREE.CylinderGeometry(0.44, 0.44, 0.06, 36);
-          const top = new THREE.Mesh(topGeo, mainMat);
-          top.position.y = 0.38;
-          top.castShadow = true;
-          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.35, 24), goldMat);
-          leg.position.y = 0.175;
-          leg.castShadow = true;
-          group.add(top, leg);
-        }
-      } else if (item.category === "plant") {
-        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.28, 20), new THREE.MeshStandardMaterial({ color: "#dfd5c7", roughness: 0.6 }));
-        pot.position.y = 0.14;
-        pot.castShadow = true;
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.045, item.shape === "tall" ? 0.78 : 0.35, 10), new THREE.MeshStandardMaterial({ color: "#6b4c35", roughness: 0.9 }));
-        trunk.position.y = item.shape === "tall" ? 0.62 : 0.38;
-        const leafMat = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.75 });
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(item.shape === "tall" ? 0.36 : 0.28, 1), leafMat);
-        crown.position.y = item.shape === "tall" ? 1.05 : 0.56;
-        crown.castShadow = true;
-        group.add(pot, trunk, crown);
       }
+    } catch {
+      // Ignore corrupt storage
+    }
 
-      group.position.set(x, 0, z);
-      const normalizedDeg = ((deg % 360) + 360) % 360;
-      group.rotation.y = THREE.MathUtils.degToRad(normalizedDeg);
-      group.traverse((c) => { c.userData.rootGroup = group; });
-      return group;
-    };
-
+    // Placement raycasting only considers structural support surfaces.
+    // Furniture, lamps, plants and glass are deliberately excluded so they
+    // cannot accidentally become supports for roofs or walls.
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
+
+    const snapToCellCenter = (value: number) => Math.floor(value) + 0.5;
+
+    // Walls & Glass snap to grid LINES (edges) so corners form clean L-shapes instead of "+"
+    const snapPosition = (x: number, z: number) => {
+      const item = selectedItemRef.current;
+      const isEdgeItem = item.category === "wall" || item.category === "glass";
+      if (!isEdgeItem) {
+        return { x: snapToCellCenter(x), z: snapToCellCenter(z) };
+      }
+      const rot = ((rotationRef.current % 180) + 180) % 180;
+      const isRotated90 = Math.abs(rot - 90) < 30;
+      if (isRotated90) {
+        return { x: Math.round(x), z: snapToCellCenter(z) };
+      }
+      return { x: snapToCellCenter(x), z: Math.round(z) };
+    };
+
+    const getPlacementTarget = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const structuralRoots = dataRef.current
+        .filter((data) => {
+          const category = CATALOG_MAP.get(data.itemId)?.category;
+          return category === "wall" || category === "floor" || category === "ceiling";
+        })
+        .map((data) => meshMapRef.current.get(data.id))
+        .filter((obj): obj is THREE.Group => Boolean(obj));
+
+      const hits = raycaster.intersectObjects([ground, ...structuralRoots], true);
+      if (hits.length === 0) return null;
+
+      for (const hit of hits) {
+        if (hit.object === ground) {
+          const snapped = snapPosition(hit.point.x, hit.point.z);
+          return { x: snapped.x, y: 0, z: snapped.z };
+        }
+
+        const root = hit.object.userData.rootGroup as THREE.Group | undefined;
+        if (!root) continue;
+
+        // Only the upper-facing surface is a valid vertical support.
+        // A hit on a wall's front/back face must not place the next wall at
+        // an arbitrary height or change the existing wall's material.
+        if (!hit.face) continue;
+        const worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (worldNormal.y < 0.55) continue;
+
+        const itemId = root.userData.itemId as string | undefined;
+        const supportItem = itemId ? CATALOG_MAP.get(itemId) : undefined;
+        if (!supportItem) continue;
+
+        const bounds = new THREE.Box3().setFromObject(root);
+        const topY = Number(bounds.max.y.toFixed(4));
+
+        // Wall-on-wall stacking keeps the same wall footprint and orientation.
+        // Floors and roofs allow placement at the clicked grid cell on top.
+        if (supportItem.category === "wall") {
+          return {
+            x: root.position.x,
+            y: topY,
+            z: root.position.z,
+          };
+        }
+
+        return {
+          x: snapToCellCenter(hit.point.x),
+          y: topY,
+          z: snapToCellCenter(hit.point.z),
+        };
+      }
+
+      return null;
+    };
+
     let downX = 0;
     let downY = 0;
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (isDeleteModeRef.current || !ghostRef.current) return;
+      const target = getPlacementTarget(e.clientX, e.clientY);
+      if (target) {
+        ghostRef.current.visible = true;
+        ghostRef.current.position.set(target.x, target.y, target.z);
+      } else {
+        ghostRef.current.visible = false;
+      }
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
@@ -763,39 +1101,53 @@ export default function StudioPage() {
 
     const onPointerUp = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointer, camera);
 
       if (isDeleteModeRef.current) {
-        const hits = raycaster.intersectObjects(placedObjectsRef.current, true);
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+
+        const hits = raycaster.intersectObjects(
+          Array.from(meshMapRef.current.values()),
+          true
+        );
         if (hits.length > 0) {
-          const root = hits[0].object.userData.rootGroup as THREE.Object3D;
-          if (root) {
-            scene.remove(root);
-            placedObjectsRef.current = placedObjectsRef.current.filter((o) => o !== root);
-            setPlacedCount(placedObjectsRef.current.length);
+          const hitId = hits[0].object.userData.objectId as string | undefined;
+          if (hitId) {
+            const existing = dataRef.current.find((d) => d.id === hitId);
+            if (existing) {
+              unmountObject(hitId);
+              dataRef.current = dataRef.current.filter((d) => d.id !== hitId);
+              historyRef.current.push({ type: "remove", obj: existing });
+              redoRef.current = [];
+              persistScene();
+            }
           }
         }
         return;
       }
 
-      const gHits = raycaster.intersectObject(ground);
-      if (gHits.length > 0) {
-        const pt = gHits[0].point;
-        const obj = buildObject(
-          selectedItemRef.current,
-          Math.floor(pt.x) + 0.5,
-          Math.floor(pt.z) + 0.5,
-          rotationRef.current
-        );
-        scene.add(obj);
-        placedObjectsRef.current.push(obj);
-        setPlacedCount(placedObjectsRef.current.length);
-      }
+      const target = getPlacementTarget(e.clientX, e.clientY);
+      if (!target) return;
+
+      const item = selectedItemRef.current;
+      const newObj: PlacedObjectData = {
+        id: `obj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        itemId: item.id,
+        position: target,
+        rotationDeg: rotationRef.current,
+        color: item.color,
+      };
+
+      mountObject(newObj);
+      dataRef.current.push(newObj);
+      historyRef.current.push({ type: "add", obj: newObj });
+      redoRef.current = [];
+      persistScene();
     };
 
+    renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
 
@@ -818,14 +1170,41 @@ export default function StudioPage() {
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener("resize", handleResize);
+      renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      controls.dispose();
+      if (ghostRef.current) {
+        scene.remove(ghostRef.current);
+        disposeObject3D(ghostRef.current);
+        ghostRef.current = null;
+      }
+      for (const group of meshMapRef.current.values()) {
+        scene.remove(group);
+        disposeObject3D(group);
+      }
+      meshMapRef.current.clear();
+      ground.geometry.dispose();
+      const groundMaterial = ground.material;
+      if (Array.isArray(groundMaterial)) groundMaterial.forEach((m) => m.dispose());
+      else groundMaterial.dispose();
+      if (scene.environment) scene.environment.dispose();
       pmrem.dispose();
       renderer.dispose();
-      if (container.contains(renderer.domElement)) container.removeChild(renderer.domElement);
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+      ambientRef.current = null;
+      sunRef.current = null;
+      groundRef.current = null;
+      if (container.contains(renderer.domElement)) {
+        container.removeChild(renderer.domElement);
+      }
     };
-  }, []);
+  }, [mountObject, unmountObject, persistScene]);
 
+  // Apply Night/Day lighting
   useEffect(() => {
     if (!sceneRef.current || !ambientRef.current || !sunRef.current) return;
     if (isNight) {
@@ -839,6 +1218,27 @@ export default function StudioPage() {
     }
   }, [isNight]);
 
+  // Apply Graphics Quality
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const sun = sunRef.current;
+    if (!renderer || !sun) return;
+    if (quality === "low") {
+      renderer.setPixelRatio(1);
+      renderer.shadowMap.enabled = false;
+    } else if (quality === "medium") {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+      renderer.shadowMap.enabled = true;
+      sun.shadow.mapSize.set(1024, 1024);
+    } else {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      sun.shadow.mapSize.set(2048, 2048);
+    }
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }, [quality]);
+
   const handleSelectItem = (item: BuildItem) => {
     if (item.pro) {
       setProFeatureName(item.name);
@@ -850,19 +1250,59 @@ export default function StudioPage() {
   };
 
   const handleUndo = () => {
-    const scene = sceneRef.current;
-    if (!scene || placedObjectsRef.current.length === 0) return;
-    const lastObj = placedObjectsRef.current.pop();
-    if (lastObj) {
-      scene.remove(lastObj);
+    const action = historyRef.current.pop();
+    if (!action) return;
+    if (action.type === "add") {
+      unmountObject(action.obj.id);
+      dataRef.current = dataRef.current.filter((d) => d.id !== action.obj.id);
+    } else if (action.type === "remove") {
+      mountObject(action.obj);
+      dataRef.current.push(action.obj);
+    } else if (action.type === "clear") {
+      action.objs.forEach((o) => {
+        mountObject(o);
+        dataRef.current.push(o);
+      });
     }
-    setPlacedCount(placedObjectsRef.current.length);
+    redoRef.current.push(action);
+    persistScene();
+  };
+
+  const handleRedo = () => {
+    const action = redoRef.current.pop();
+    if (!action) return;
+    if (action.type === "add") {
+      mountObject(action.obj);
+      dataRef.current.push(action.obj);
+    } else if (action.type === "remove") {
+      unmountObject(action.obj.id);
+      dataRef.current = dataRef.current.filter((d) => d.id !== action.obj.id);
+    } else if (action.type === "clear") {
+      action.objs.forEach((o) => unmountObject(o.id));
+      dataRef.current = [];
+    }
+    historyRef.current.push(action);
+    persistScene();
   };
 
   const handleClear = () => {
-    placedObjectsRef.current.forEach((o) => sceneRef.current?.remove(o));
-    placedObjectsRef.current = [];
-    setPlacedCount(0);
+    if (dataRef.current.length === 0) return;
+    if (!confirm("Clear the entire 3D scene? (You can still press Undo to restore it.)")) {
+      return;
+    }
+    const backup = [...dataRef.current];
+    backup.forEach((o) => unmountObject(o.id));
+    dataRef.current = [];
+    historyRef.current.push({ type: "clear", objs: backup });
+    redoRef.current = [];
+    persistScene();
+  };
+
+  const handleTopView = () => {
+    if (!cameraRef.current || !controlsRef.current) return;
+    cameraRef.current.position.set(0, 18, 0.01);
+    controlsRef.current.target.set(0, 0, 0);
+    controlsRef.current.update();
   };
 
   const handleExport1080p = () => {
@@ -871,24 +1311,30 @@ export default function StudioPage() {
     const camera = cameraRef.current;
     if (!renderer || !scene || !camera) return;
 
+    const ghostWasVisible = ghostRef.current?.visible ?? false;
+    if (ghostRef.current) ghostRef.current.visible = false;
+
     const prevSize = new THREE.Vector2();
     renderer.getSize(prevSize);
     const prevAspect = camera.aspect;
 
-    renderer.setSize(1920, 1080, false);
-    camera.aspect = 1920 / 1080;
-    camera.updateProjectionMatrix();
-    renderer.render(scene, camera);
+    try {
+      renderer.setSize(1920, 1080, false);
+      camera.aspect = 1920 / 1080;
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
 
-    const link = document.createElement("a");
-    link.download = `luxe-mitti-1080p-${Date.now()}.png`;
-    link.href = renderer.domElement.toDataURL("image/png");
-    link.click();
-
-    renderer.setSize(prevSize.x, prevSize.y, false);
-    camera.aspect = prevAspect;
-    camera.updateProjectionMatrix();
-    renderer.render(scene, camera);
+      const link = document.createElement("a");
+      link.download = `luxe-mitti-1080p-${Date.now()}.png`;
+      link.href = renderer.domElement.toDataURL("image/png");
+      link.click();
+    } finally {
+      renderer.setSize(prevSize.x, prevSize.y, false);
+      camera.aspect = prevAspect;
+      camera.updateProjectionMatrix();
+      if (ghostRef.current) ghostRef.current.visible = ghostWasVisible;
+      renderer.render(scene, camera);
+    }
   };
 
   return (
@@ -896,7 +1342,10 @@ export default function StudioPage() {
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[#c6a15b]/25 bg-[#fffdf9]">
         <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold" style={{ fontFamily: "var(--font-playfair), serif" }}>
+          <h1
+            className="text-lg font-semibold"
+            style={{ fontFamily: "var(--font-playfair), serif" }}
+          >
             Luxe Mitti <span className="text-[#b88d3b]">3D Studio</span>
           </h1>
           <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#f0e6d8] text-[#7a5b24] font-medium">
@@ -906,27 +1355,54 @@ export default function StudioPage() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
+            onClick={() => setRotationDeg((r) => (r + 60) % 360)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8]"
+            title="Rotate +60°"
+          >
+            <RotateCw className="w-3.5 h-3.5" /> +60°
+          </button>
+
+          <button
             onClick={() => setRotationDeg((r) => (r + 90) % 360)}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8]"
+            title="Rotate +90°"
           >
             <RotateCw className="w-3.5 h-3.5" /> {rotationDeg}°
           </button>
 
           <button
+            onClick={handleTopView}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8]"
+          >
+            <Eye className="w-3.5 h-3.5" /> Top View
+          </button>
+
+          <button
             onClick={() => setIsDeleteMode(!isDeleteMode)}
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border ${
-              isDeleteMode ? "bg-[#8f2c2c] text-white border-[#8f2c2c]" : "bg-white border-[#c6a15b]/35 hover:bg-[#f0e6d8]"
+              isDeleteMode
+                ? "bg-[#8f2c2c] text-white border-[#8f2c2c]"
+                : "bg-white border-[#c6a15b]/35 hover:bg-[#f0e6d8]"
             }`}
           >
-            <Trash2 className="w-3.5 h-3.5" /> {isDeleteMode ? "Delete ON" : "Delete"}
+            <Trash2 className="w-3.5 h-3.5" />{" "}
+            {isDeleteMode ? "Delete ON" : "Delete"}
           </button>
 
           <button
             onClick={handleUndo}
-            disabled={placedCount === 0}
+            disabled={!canUndo}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8] disabled:opacity-40"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Undo
+          </button>
+
+          <button
+            onClick={handleRedo}
+            disabled={!canRedo}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8] disabled:opacity-40"
+          >
+            <Redo2 className="w-3.5 h-3.5" /> Redo
           </button>
 
           <button
@@ -937,11 +1413,26 @@ export default function StudioPage() {
             <Trash2 className="w-3.5 h-3.5" /> Clear
           </button>
 
+          <select
+            value={quality}
+            onChange={(e) => setQuality(e.target.value as GraphicsQuality)}
+            className="px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white"
+            aria-label="Graphics Quality"
+          >
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+
           <button
             onClick={() => setIsNight(!isNight)}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[#c6a15b]/35 bg-white hover:bg-[#f0e6d8]"
           >
-            {isNight ? <Sun className="w-3.5 h-3.5 text-[#c6a15b]" /> : <Moon className="w-3.5 h-3.5" />}
+            {isNight ? (
+              <Sun className="w-3.5 h-3.5 text-[#c6a15b]" />
+            ) : (
+              <Moon className="w-3.5 h-3.5" />
+            )}
             {isNight ? "Day" : "Night"}
           </button>
 
@@ -967,10 +1458,10 @@ export default function StudioPage() {
       {/* 3D Canvas */}
       <div className="relative flex-1 min-h-0">
         <div ref={mountRef} className="w-full h-full cursor-crosshair" />
-        <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-[#fffdf9]/88 backdrop-blur-sm text-[11px] font-medium border border-[#c6a15b]/25">
+        <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-[#fffdf9]/90 backdrop-blur-sm text-[11px] font-medium border border-[#c6a15b]/25">
           {isDeleteMode
             ? "Click any object to delete"
-            : `Selected: ${selectedItem.name} • Click grid to build • Drag to rotate`}
+            : `Selected: ${selectedItem.name} • Click ground, floor or roof; stack walls on wall tops • Auto-saved`}
         </div>
       </div>
 
@@ -986,10 +1477,12 @@ export default function StudioPage() {
                 key={cat.id}
                 onClick={() => setActiveCategory(cat.id)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
-                  active ? "bg-[#2c241d] text-[#f5efe6]" : "bg-[#f4efe6] text-[#4a3f35] hover:bg-[#e8decb]"
+                  active
+                    ? "bg-[#2c241d] text-[#f5efe6]"
+                    : "bg-[#f4efe6] text-[#4a3f35] hover:bg-[#e8decb]"
                 }`}
               >
-                <Icon className="w-5 h-5" />
+                <Icon className="w-4 h-4" />
                 {cat.label}
                 <span className="text-[10px] opacity-70">({count})</span>
               </button>
@@ -1027,14 +1520,26 @@ export default function StudioPage() {
                     opacity: item.category === "glass" ? 0.65 : 1,
                   }}
                 >
-                  {item.category === "lamp" && <Lamp className="w-5 h-5 text-black/60" />}
-                  {item.category === "sofa" && <Armchair className="w-5 h-5 text-white/85 drop-shadow" />}
+                  {item.category === "lamp" && (
+                    <Lamp className="w-5 h-5 text-black/60" />
+                  )}
+                  {item.category === "sofa" && (
+                    <Armchair className="w-5 h-5 text-white/85 drop-shadow" />
+                  )}
                   {item.category === "bed" && (
                     <span className="text-[11px] font-bold text-white drop-shadow">
-                      {item.shape === "round" ? "◯" : item.shape === "arch" ? "⌒" : item.shape === "tall" ? "∏" : "▭"}
+                      {item.shape === "round"
+                        ? "◯"
+                        : item.shape === "arch"
+                        ? "⌒"
+                        : item.shape === "tall"
+                        ? "∏"
+                        : "▭"}
                     </span>
                   )}
-                  {item.category === "plant" && <Trees className="w-5 h-5 text-white/90 drop-shadow" />}
+                  {item.category === "plant" && (
+                    <Trees className="w-5 h-5 text-white/90 drop-shadow" />
+                  )}
                 </span>
 
                 {item.pro && (
@@ -1063,11 +1568,15 @@ export default function StudioPage() {
               <div className="w-11 h-11 rounded-full bg-[#a87f31] flex items-center justify-center mx-auto mb-2.5">
                 <Lock className="w-5 h-5 text-white" />
               </div>
-              <h2 className="text-2xl font-semibold" style={{ fontFamily: "var(--font-playfair), serif" }}>
+              <h2
+                className="text-2xl font-semibold"
+                style={{ fontFamily: "var(--font-playfair), serif" }}
+              >
                 Luxe Mitti <span className="text-[#a87f31]">Pro</span>
               </h2>
               <p className="text-xs text-[#5a4d41] mt-1">
-                Unlock <strong>{proFeatureName}</strong> &amp; all 250+ luxury assets
+                Unlock <strong>{proFeatureName}</strong> &amp; all 250+ luxury
+                assets
               </p>
             </div>
 
@@ -1075,7 +1584,9 @@ export default function StudioPage() {
               <button
                 onClick={() => setBillingCycle("monthly")}
                 className={`p-3 rounded-2xl border text-left ${
-                  billingCycle === "monthly" ? "border-[#a87f31] bg-[#f4ead7]" : "border-[#c6a15b]/25 bg-white"
+                  billingCycle === "monthly"
+                    ? "border-[#a87f31] bg-[#f4ead7]"
+                    : "border-[#c6a15b]/25 bg-white"
                 }`}
               >
                 <p className="text-xs text-[#6e5f52]">Monthly</p>
@@ -1087,7 +1598,9 @@ export default function StudioPage() {
               <button
                 onClick={() => setBillingCycle("yearly")}
                 className={`relative p-3 rounded-2xl border text-left ${
-                  billingCycle === "yearly" ? "border-[#a87f31] bg-[#f4ead7]" : "border-[#c6a15b]/25 bg-white"
+                  billingCycle === "yearly"
+                    ? "border-[#a87f31] bg-[#f4ead7]"
+                    : "border-[#c6a15b]/25 bg-white"
                 }`}
               >
                 <span className="absolute -top-2 right-2 px-2 py-0.5 rounded-full bg-[#a87f31] text-[9px] font-bold text-white">
