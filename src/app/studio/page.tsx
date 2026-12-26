@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -24,6 +25,9 @@ import {
   Sparkles,
   Eye,
 } from "lucide-react";
+import { supabase } from "../../lib/supabase";
+
+const OWNER_EMAIL = "rawtoroyalindia@gmail.com";
 
 type Category =
   | "glass"
@@ -373,6 +377,35 @@ const CATEGORIES: { id: Category; label: string; icon: typeof Layers }[] = [
   { id: "plant", label: "Trees & Plants", icon: Trees },
 ];
 
+// Create a seamless deep green natural grass texture with no grid lines
+function makeGrassTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#1e4620";
+    ctx.fillRect(0, 0, size, size);
+
+    const shades = ["#183b1a", "#235225", "#295e2c", "#1b3f1c", "#2d6630", "#163618"];
+    for (let i = 0; i < 6500; i++) {
+      ctx.fillStyle = shades[i % shades.length];
+      const x = Math.random() * size;
+      const y = Math.random() * size;
+      const w = 1 + Math.random() * 2.2;
+      const h = 2 + Math.random() * 5;
+      ctx.fillRect(x, y, w, h);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  return tex;
+}
+
 function makeTexture(
   type: BuildItem["texture"],
   hex: string
@@ -505,8 +538,6 @@ function createBuildObject(
     mesh.receiveShadow = !isGhost;
     group.add(mesh);
   } else if (item.category === "ceiling") {
-    // Roof / Ceiling rests at local y = 0 so it can sit cleanly atop ANY wall height
-    // and also act as a valid support surface for new walls/floors above it!
     let geo: THREE.BufferGeometry = new THREE.BoxGeometry(1.0, 0.14, 1.0);
     if (item.shape === "round")
       geo = new THREE.CylinderGeometry(0.52, 0.52, 0.14, 36);
@@ -523,7 +554,6 @@ function createBuildObject(
     trim.position.y = 0.14;
     group.add(slab, trim);
   } else if (item.category === "wall") {
-    // Clean rectangular architectural wall — no protruding cross/plus geometry
     const panel = new THREE.Mesh(
       new THREE.BoxGeometry(1.0, 2.0, 0.14),
       mainMat
@@ -792,12 +822,12 @@ export default function StudioPage() {
   const groundRef = useRef<THREE.Mesh | null>(null);
   const ghostRef = useRef<THREE.Group | null>(null);
 
-  // Map from unique object ID -> Three.js Group
-  const meshMapRef = useRef<Map<string, THREE.Group>>(new Map());
+  const meshMapRef = useRef(new Map<string, THREE.Group>());
   const dataRef = useRef<PlacedObjectData[]>([]);
   const historyRef = useRef<HistoryAction[]>([]);
   const redoRef = useRef<HistoryAction[]>([]);
 
+  const [isOwner, setIsOwner] = useState(false);
   const [activeCategory, setActiveCategory] = useState<Category>("wall");
   const [selectedItem, setSelectedItem] = useState<BuildItem>(CATALOG[0]);
   const [rotationDeg, setRotationDeg] = useState(0);
@@ -825,6 +855,30 @@ export default function StudioPage() {
   useEffect(() => {
     isDeleteModeRef.current = isDeleteMode;
   }, [isDeleteMode]);
+
+  // Verify whether the signed-in user is the owner
+  useEffect(() => {
+    let isMounted = true;
+
+    supabase.auth.getUser().then(({ data }) => {
+      if (isMounted) {
+        setIsOwner(data.user?.email?.toLowerCase() === OWNER_EMAIL);
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (isMounted) {
+          setIsOwner(session?.user?.email?.toLowerCase() === OWNER_EMAIL);
+        }
+      }
+    );
+
+    return () => {
+      isMounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
 
   const visibleItems = useMemo(
     () => CATALOG.filter((i) => i.category === activeCategory),
@@ -930,7 +984,10 @@ export default function StudioPage() {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI - 0.02;
+    // Lock camera at ground level (90 degrees) so it cannot orbit underneath
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    // Zoom directly toward the mouse cursor position
+    controls.zoomToCursor = true;
     controls.minDistance = 2;
     controls.maxDistance = 120;
     controls.update();
@@ -944,30 +1001,34 @@ export default function StudioPage() {
     sun.position.set(10, 16, 8);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -12;
-    sun.shadow.camera.right = 12;
-    sun.shadow.camera.top = 12;
-    sun.shadow.camera.bottom = -12;
+    sun.shadow.camera.left = -24;
+    sun.shadow.camera.right = 24;
+    sun.shadow.camera.top = 24;
+    sun.shadow.camera.bottom = -24;
     sun.shadow.bias = -0.0004;
     scene.add(sun);
     sunRef.current = sun;
 
-    const grid = new THREE.GridHelper(24, 24, "#2f4f28", "#6d9460");
-    grid.position.y = 0.005;
-    scene.add(grid);
-
+    // Seamless deep green grass ground (no visible grid lines)
+    const grassTex = makeGrassTexture();
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
-      new THREE.MeshStandardMaterial({ color: "#4f7942", roughness: 0.95 })
+      new THREE.MeshStandardMaterial({
+        map: grassTex,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
     groundRef.current = ground;
 
-    // Create the initial placement preview after the scene exists. The
-    // selection effect runs before scene initialization on the first render.
-    const initialGhost = createBuildObject(selectedItemRef.current, selectedItemRef.current.color, true);
+    const initialGhost = createBuildObject(
+      selectedItemRef.current,
+      selectedItemRef.current.color,
+      true
+    );
     initialGhost.visible = false;
     initialGhost.rotation.y = THREE.MathUtils.degToRad(rotationRef.current);
     scene.add(initialGhost);
@@ -979,12 +1040,18 @@ export default function StudioPage() {
       if (saved) {
         const parsed = JSON.parse(saved) as PlacedObjectData[];
         if (Array.isArray(parsed)) {
-          const valid = parsed.filter((d) =>
-            d && typeof d.id === "string" && typeof d.itemId === "string" &&
-            CATALOG_MAP.has(d.itemId) && d.position &&
-            Number.isFinite(d.position.x) && Number.isFinite(d.position.y) &&
-            Number.isFinite(d.position.z) && Number.isFinite(d.rotationDeg) &&
-            typeof d.color === "string"
+          const valid = parsed.filter(
+            (d) =>
+              d &&
+              typeof d.id === "string" &&
+              typeof d.itemId === "string" &&
+              CATALOG_MAP.has(d.itemId) &&
+              d.position &&
+              Number.isFinite(d.position.x) &&
+              Number.isFinite(d.position.y) &&
+              Number.isFinite(d.position.z) &&
+              Number.isFinite(d.rotationDeg) &&
+              typeof d.color === "string"
           );
           dataRef.current = valid;
           valid.forEach((d) => mountObject(d));
@@ -995,15 +1062,14 @@ export default function StudioPage() {
       // Ignore corrupt storage
     }
 
-    // Placement raycasting only considers structural support surfaces.
-    // Furniture, lamps, plants and glass are deliberately excluded so they
-    // cannot accidentally become supports for roofs or walls.
+    // Placement raycasting includes walls, glass/windows, floors, and ceilings
+    // so windows can be stacked cleanly on top of windows and walls.
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
     const snapToCellCenter = (value: number) => Math.floor(value) + 0.5;
 
-    // Walls & Glass snap to grid LINES (edges) so corners form clean L-shapes instead of "+"
+    // Walls & Glass snap to grid lines (edges) for clean L-corners instead of "+"
     const snapPosition = (x: number, z: number) => {
       const item = selectedItemRef.current;
       const isEdgeItem = item.category === "wall" || item.category === "glass";
@@ -1029,7 +1095,12 @@ export default function StudioPage() {
       const structuralRoots = dataRef.current
         .filter((data) => {
           const category = CATALOG_MAP.get(data.itemId)?.category;
-          return category === "wall" || category === "floor" || category === "ceiling";
+          return (
+            category === "wall" ||
+            category === "glass" ||
+            category === "floor" ||
+            category === "ceiling"
+          );
         })
         .map((data) => meshMapRef.current.get(data.id))
         .filter((obj): obj is THREE.Group => Boolean(obj));
@@ -1046,11 +1117,10 @@ export default function StudioPage() {
         const root = hit.object.userData.rootGroup as THREE.Group | undefined;
         if (!root) continue;
 
-        // Only the upper-facing surface is a valid vertical support.
-        // A hit on a wall's front/back face must not place the next wall at
-        // an arbitrary height or change the existing wall's material.
         if (!hit.face) continue;
-        const worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        const worldNormal = hit.face.normal
+          .clone()
+          .transformDirection(hit.object.matrixWorld);
         if (worldNormal.y < 0.55) continue;
 
         const itemId = root.userData.itemId as string | undefined;
@@ -1060,9 +1130,8 @@ export default function StudioPage() {
         const bounds = new THREE.Box3().setFromObject(root);
         const topY = Number(bounds.max.y.toFixed(4));
 
-        // Wall-on-wall stacking keeps the same wall footprint and orientation.
-        // Floors and roofs allow placement at the clicked grid cell on top.
-        if (supportItem.category === "wall") {
+        // Stack walls & windows cleanly directly on top of the same footprint
+        if (supportItem.category === "wall" || supportItem.category === "glass") {
           return {
             x: root.position.x,
             y: topY,
@@ -1070,10 +1139,11 @@ export default function StudioPage() {
           };
         }
 
+        const snapped = snapPosition(hit.point.x, hit.point.z);
         return {
-          x: snapToCellCenter(hit.point.x),
+          x: snapped.x,
           y: topY,
-          z: snapToCellCenter(hit.point.z),
+          z: snapped.z,
         };
       }
 
@@ -1186,8 +1256,12 @@ export default function StudioPage() {
       meshMapRef.current.clear();
       ground.geometry.dispose();
       const groundMaterial = ground.material;
-      if (Array.isArray(groundMaterial)) groundMaterial.forEach((m) => m.dispose());
-      else groundMaterial.dispose();
+      if (Array.isArray(groundMaterial)) {
+        groundMaterial.forEach((m) => m.dispose());
+      } else {
+        groundMaterial.dispose();
+      }
+      grassTex.dispose();
       if (scene.environment) scene.environment.dispose();
       pmrem.dispose();
       renderer.dispose();
@@ -1240,7 +1314,7 @@ export default function StudioPage() {
   }, [quality]);
 
   const handleSelectItem = (item: BuildItem) => {
-    if (item.pro) {
+    if (item.pro && !isOwner) {
       setProFeatureName(item.name);
       setShowProModal(true);
       return;
@@ -1305,7 +1379,7 @@ export default function StudioPage() {
     controlsRef.current.update();
   };
 
-  const handleExport1080p = () => {
+  const exportScene = (width: number, height: number, label: string) => {
     const renderer = rendererRef.current;
     const scene = sceneRef.current;
     const camera = cameraRef.current;
@@ -1319,13 +1393,13 @@ export default function StudioPage() {
     const prevAspect = camera.aspect;
 
     try {
-      renderer.setSize(1920, 1080, false);
-      camera.aspect = 1920 / 1080;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
 
       const link = document.createElement("a");
-      link.download = `luxe-mitti-1080p-${Date.now()}.png`;
+      link.download = `luxe-mitti-${label}-${Date.now()}.png`;
       link.href = renderer.domElement.toDataURL("image/png");
       link.click();
     } finally {
@@ -1337,17 +1411,30 @@ export default function StudioPage() {
     }
   };
 
+  const handleExport1080p = () => exportScene(1920, 1080, "1080p");
+
+  const handleExport4K = () => {
+    if (!isOwner) {
+      setProFeatureName("4K Ultra-HD Export");
+      setShowProModal(true);
+      return;
+    }
+    exportScene(3840, 2160, "4k");
+  };
+
   return (
     <main className="h-[calc(100vh-72px)] flex flex-col bg-[#f4efe6] text-[#2c241d] overflow-hidden">
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[#c6a15b]/25 bg-[#fffdf9]">
         <div className="flex items-center gap-3">
-          <h1
-            className="text-lg font-semibold"
+          <Link
+            href="/"
+            className="text-lg font-semibold hover:opacity-80 transition-opacity"
             style={{ fontFamily: "var(--font-playfair), serif" }}
+            title="Back to Home"
           >
             Luxe Mitti <span className="text-[#b88d3b]">3D Studio</span>
-          </h1>
+          </Link>
           <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#f0e6d8] text-[#7a5b24] font-medium">
             {placedCount} objects
           </span>
@@ -1444,13 +1531,15 @@ export default function StudioPage() {
           </button>
 
           <button
-            onClick={() => {
-              setProFeatureName("4K Ultra-HD Export");
-              setShowProModal(true);
-            }}
+            onClick={handleExport4K}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#a87f31] hover:bg-[#8f6a25] text-white"
           >
-            <Lock className="w-3 h-3" /> 4K (Pro)
+            {isOwner ? (
+              <Download className="w-3 h-3" />
+            ) : (
+              <Lock className="w-3 h-3" />
+            )}
+            {isOwner ? "4K Export" : "4K (Pro)"}
           </button>
         </div>
       </div>
@@ -1461,7 +1550,7 @@ export default function StudioPage() {
         <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-[#fffdf9]/90 backdrop-blur-sm text-[11px] font-medium border border-[#c6a15b]/25">
           {isDeleteMode
             ? "Click any object to delete"
-            : `Selected: ${selectedItem.name} • Click ground, floor or roof; stack walls on wall tops • Auto-saved`}
+            : `Selected: ${selectedItem.name} • Click ground, floor or roof; stack walls & windows • Auto-saved`}
         </div>
       </div>
 
@@ -1493,6 +1582,7 @@ export default function StudioPage() {
         <div className="flex items-center gap-2.5 overflow-x-auto pt-2.5 pb-1.5">
           {visibleItems.map((item) => {
             const active = selectedItem.id === item.id && !isDeleteMode;
+            const locked = !!item.pro && !isOwner;
             const shapeClass =
               item.shape === "round"
                 ? "rounded-full"
@@ -1542,7 +1632,7 @@ export default function StudioPage() {
                   )}
                 </span>
 
-                {item.pro && (
+                {locked && (
                   <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#a87f31] flex items-center justify-center shadow">
                     <Lock className="w-2.5 h-2.5 text-white" />
                   </span>
@@ -1554,7 +1644,7 @@ export default function StudioPage() {
       </div>
 
       {/* Pro Modal */}
-      {showProModal && (
+      {showProModal && !isOwner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="relative max-w-md w-full rounded-3xl bg-[#fffdf9] border border-[#c6a15b]/40 p-6 shadow-2xl">
             <button

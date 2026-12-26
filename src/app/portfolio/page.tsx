@@ -17,6 +17,7 @@ import { supabase } from "../../lib/supabase";
 import type { User } from "@supabase/supabase-js";
 
 const OWNER_EMAIL = "rawtoroyalindia@gmail.com";
+const HIDDEN_DEFAULTS_KEY = "luxe_mitti_hidden_defaults_v1";
 
 type DesignItem = {
   id: string;
@@ -67,6 +68,18 @@ const defaultProjects: DesignItem[] = [
   },
 ];
 
+function getHiddenDefaultIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(HIDDEN_DEFAULTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function PortfolioPage() {
   const [user, setUser] = useState<User | null>(null);
   const [designs, setDesigns] = useState<DesignItem[]>([]);
@@ -75,7 +88,9 @@ export default function PortfolioPage() {
 
   // Pro Modal state
   const [showProModal, setShowProModal] = useState(false);
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("yearly");
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
+    "yearly"
+  );
 
   // Owner Upload Form state
   const [showUploadForm, setShowUploadForm] = useState(false);
@@ -98,7 +113,8 @@ export default function PortfolioPage() {
     if (!error && data && data.length > 0) {
       setDesigns(data as DesignItem[]);
     } else {
-      setDesigns(defaultProjects);
+      const hidden = getHiddenDefaultIds();
+      setDesigns(defaultProjects.filter((d) => !hidden.includes(d.id)));
     }
     setLoading(false);
   };
@@ -108,9 +124,11 @@ export default function PortfolioPage() {
       setUser(data.user ?? null);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setUser(session?.user ?? null);
+      }
+    );
 
     fetchDesigns();
 
@@ -142,7 +160,9 @@ export default function PortfolioPage() {
 
     try {
       const fileExt = imageFile.name.split(".").pop();
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
+      const fileName = `${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${fileExt}`;
 
       const { error: uploadError } = await supabase.storage
         .from("designs")
@@ -159,7 +179,8 @@ export default function PortfolioPage() {
         category: category.trim() || "Interior",
         prompt: prompt.trim(),
         image_url: publicUrlData.publicUrl,
-        is_pro: designs.filter((d) => !d.id.startsWith("default-")).length >= 4,
+        is_pro:
+          designs.filter((d) => !d.id.startsWith("default-")).length >= 4,
       });
 
       if (insertError) throw insertError;
@@ -177,8 +198,22 @@ export default function PortfolioPage() {
   };
 
   const handleDelete = async (item: DesignItem) => {
-    if (!isOwner || item.id.startsWith("default-")) return;
+    if (!isOwner) return;
     if (!confirm(`Delete "${item.title}"?`)) return;
+
+    if (item.id.startsWith("default-")) {
+      const hidden = getHiddenDefaultIds();
+      if (!hidden.includes(item.id)) {
+        const nextHidden = [...hidden, item.id];
+        try {
+          localStorage.setItem(HIDDEN_DEFAULTS_KEY, JSON.stringify(nextHidden));
+        } catch {
+          // Ignore quota errors
+        }
+      }
+      setDesigns((prev) => prev.filter((d) => d.id !== item.id));
+      return;
+    }
 
     const { error } = await supabase.from("designs").delete().eq("id", item.id);
     if (!error) {
@@ -202,8 +237,8 @@ export default function PortfolioPage() {
             Our <span className="text-[#c6a15b]">Portfolio</span>
           </h1>
           <p className="text-sm text-[#6e5f52] max-w-xl">
-            First 4 luxury designs and prompts are completely free. Upgrade to Pro
-            to unlock all premium interior concepts and prompts.
+            First 4 luxury designs and prompts are completely free. Upgrade to
+            Pro to unlock all premium interior concepts and prompts.
           </p>
         </div>
 
@@ -213,7 +248,11 @@ export default function PortfolioPage() {
               onClick={() => setShowUploadForm(!showUploadForm)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2c241d] text-[#faf6f0] text-sm font-semibold shadow-sm hover:bg-[#3f342a] transition-all"
             >
-              {showUploadForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {showUploadForm ? (
+                <X className="w-4 h-4" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
               {showUploadForm ? "Close Upload" : "Add New Design"}
             </button>
           )}
@@ -313,6 +352,11 @@ export default function PortfolioPage() {
       {/* Designs Grid */}
       {loading ? (
         <p className="text-sm text-[#6e5f52]">Loading designs...</p>
+      ) : designs.length === 0 ? (
+        <div className="p-12 text-center rounded-2xl bg-[#fffdf9] border border-[#c6a15b]/25 text-sm text-[#6e5f52]">
+          No designs yet.
+          {isOwner && " Click '+ Add New Design' above to publish your first one."}
+        </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-6">
           {designs.map((item, idx) => {
@@ -324,12 +368,12 @@ export default function PortfolioPage() {
                 key={item.id}
                 className="relative group p-6 rounded-2xl bg-[#fffdf9]/85 border border-[#c6a15b]/25 shadow-sm hover:shadow-md transition-all"
               >
-                {/* Owner Delete Button */}
-                {isOwner && !item.id.startsWith("default-") && (
+                {/* Owner Delete Button (works for BOTH demo & uploaded designs) */}
+                {isOwner && (
                   <button
                     onClick={() => handleDelete(item)}
                     title="Delete design"
-                    className="absolute top-4 right-4 z-20 p-2 rounded-full bg-white/90 border border-red-200 text-red-600 hover:bg-red-50 shadow-sm"
+                    className="absolute top-4 right-4 z-20 p-2 rounded-full bg-white/90 border border-red-200 text-red-600 hover:bg-red-50 shadow-sm cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -381,7 +425,8 @@ export default function PortfolioPage() {
                     onClick={() => setShowProModal(true)}
                     className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#a87f31] hover:underline"
                   >
-                    <Lock className="w-3.5 h-3.5" /> Unlock prompt with Luxe Mitti Pro
+                    <Lock className="w-3.5 h-3.5" /> Unlock prompt with Luxe
+                    Mitti Pro
                   </button>
                 ) : (
                   <div className="space-y-3">
@@ -394,7 +439,8 @@ export default function PortfolioPage() {
                     >
                       {copiedId === item.id ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-green-700" /> Copied!
+                          <Check className="w-3.5 h-3.5 text-green-700" />{" "}
+                          Copied!
                         </>
                       ) : (
                         <>
@@ -432,7 +478,8 @@ export default function PortfolioPage() {
                 Luxe Mitti <span className="text-[#a87f31]">Pro</span>
               </h2>
               <p className="text-xs text-[#5a4d41] mt-1">
-                Unlock all premium interior images, prompts &amp; 3D Studio assets
+                Unlock all premium interior images, prompts &amp; 3D Studio
+                assets
               </p>
             </div>
 

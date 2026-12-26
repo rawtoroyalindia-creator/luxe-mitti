@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
+import { supabase } from "../lib/supabase";
 
 const features = [
   {
@@ -63,6 +65,27 @@ const showcaseRooms = [
 ];
 
 export default function HomePage() {
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    supabase.auth.getUser().then(({ data }) => {
+      if (isMounted) setIsLoggedIn(!!data.user);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (isMounted) setIsLoggedIn(!!session?.user);
+      }
+    );
+
+    return () => {
+      isMounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#faf6f0] text-[#2c241d] overflow-x-hidden">
       <Navbar />
@@ -260,8 +283,9 @@ export default function HomePage() {
             <span className="text-[#c6a15b]">Luxury Room?</span>
           </h2>
           <p className="mt-4 text-sm md:text-base text-[#6e5f52] max-w-xl mx-auto">
-            Sign in to save your 3D designs to your personal account, upload
-            room photos with notes, and download high-resolution renders.
+            {isLoggedIn
+              ? "You are signed in. Open the 3D Studio to build your space or explore our curated portfolio."
+              : "Sign in to save your 3D designs to your personal account, upload room photos with notes, and download high-resolution renders."}
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             <Link
@@ -270,12 +294,21 @@ export default function HomePage() {
             >
               Open 3D Studio
             </Link>
-            <Link
-              href="/login"
-              className="px-8 py-3.5 rounded-full border border-[#c6a15b]/40 bg-[#fffdf9] text-[#2c241d] text-sm font-medium hover:bg-[#f0e6d8] transition-colors"
-            >
-              Sign In / Create Account
-            </Link>
+            {isLoggedIn ? (
+              <Link
+                href="/portfolio"
+                className="px-8 py-3.5 rounded-full border border-[#c6a15b]/40 bg-[#fffdf9] text-[#2c241d] text-sm font-medium hover:bg-[#f0e6d8] transition-colors"
+              >
+                Explore Portfolio
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                className="px-8 py-3.5 rounded-full border border-[#c6a15b]/40 bg-[#fffdf9] text-[#2c241d] text-sm font-medium hover:bg-[#f0e6d8] transition-colors"
+              >
+                Sign In / Create Account
+              </Link>
+            )}
           </div>
         </motion.div>
       </section>
