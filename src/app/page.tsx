@@ -16,6 +16,16 @@ import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
 import { supabase } from "../lib/supabase";
 
+type DesignItem = {
+  id: string;
+  title: string;
+  category: string;
+  prompt: string;
+  image_url: string;
+  is_pro: boolean;
+  created_at?: string;
+};
+
 const features = [
   {
     icon: Cuboid,
@@ -43,29 +53,10 @@ const features = [
   },
 ];
 
-const showcaseRooms = [
-  {
-    title: "Ivory Penthouse Suite",
-    category: "Living Room",
-    tag: "Featured",
-    bg: "from-[#e9dcc9] via-[#f5ede1] to-[#d9c4a6]",
-  },
-  {
-    title: "Champagne Marble Bath",
-    category: "Master Bath",
-    tag: "New Concept",
-    bg: "from-[#dfd3c3] via-[#f0e6d8] to-[#cbb597]",
-  },
-  {
-    title: "Gilded Horizon Bedroom",
-    category: "Bedroom",
-    tag: "3D Ready",
-    bg: "from-[#e5d5be] via-[#faf6f0] to-[#d2ba98]",
-  },
-];
-
 export default function HomePage() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [designs, setDesigns] = useState<DesignItem[]>([]);
+  const [loadingDesigns, setLoadingDesigns] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
@@ -79,6 +70,27 @@ export default function HomePage() {
         if (isMounted) setIsLoggedIn(!!session?.user);
       }
     );
+
+    // Supabase se sirf shuruati 3 free designs load karein
+    const fetchTopDesigns = async () => {
+      setLoadingDesigns(true);
+      const { data, error } = await supabase
+        .from("designs")
+        .select("*")
+        .order("created_at", { ascending: true })
+        .limit(3);
+
+      if (isMounted) {
+        if (!error && data) {
+          setDesigns(data as DesignItem[]);
+        } else {
+          setDesigns([]);
+        }
+        setLoadingDesigns(false);
+      }
+    };
+
+    fetchTopDesigns();
 
     return () => {
       isMounted = false;
@@ -180,10 +192,14 @@ export default function HomePage() {
             return (
               <Link key={item.title} href={item.href} className="block h-full">
                 <motion.div
-                  initial={{ opacity: 0, y: 28 }}
+                  initial={{ opacity: 0, y: 40 }}
                   whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 0.2 }}
-                  transition={{ duration: 0.6, delay: idx * 0.1 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{
+                    duration: 0.65,
+                    delay: idx * 0.12,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
                   whileHover={{ y: -6 }}
                   className="h-full p-7 rounded-3xl luxury-glass shadow-[0_8px_30px_rgba(44,36,29,0.04)] hover:shadow-[0_16px_40px_rgba(198,161,91,0.14)] transition-shadow duration-300 cursor-pointer"
                 >
@@ -206,7 +222,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Signature Showcase */}
+      {/* Signature Showcase (Live from Supabase - Max 3 Free Designs) */}
       <section className="max-w-7xl mx-auto px-6 md:px-10 py-16">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
           <div>
@@ -228,38 +244,60 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-          {showcaseRooms.map((room, idx) => (
-            <motion.div
-              key={room.title}
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.65, delay: idx * 0.12 }}
-              whileHover={{ y: -8 }}
-              className="group rounded-3xl overflow-hidden luxury-glass shadow-sm hover:shadow-xl transition-all duration-500"
-            >
-              <div
-                className={`h-60 bg-gradient-to-br ${room.bg} relative flex items-end p-5`}
-              >
-                <span className="px-3 py-1 rounded-full bg-[#fffdf9]/80 backdrop-blur-sm text-[11px] font-medium text-[#2c241d]">
-                  {room.tag}
-                </span>
-              </div>
-              <div className="p-6">
-                <p className="text-xs uppercase tracking-wider text-[#a6823f] mb-1">
-                  {room.category}
-                </p>
-                <h3
-                  className="text-xl font-semibold text-[#2c241d] group-hover:text-[#a6823f] transition-colors"
-                  style={{ fontFamily: "var(--font-playfair), serif" }}
+        {loadingDesigns ? (
+          <p className="text-sm text-[#6e5f52]">Loading designs...</p>
+        ) : designs.length === 0 ? (
+          <div className="p-10 text-center rounded-3xl luxury-glass border border-[#c6a15b]/25 text-sm text-[#6e5f52]">
+            No designs uploaded yet. Upload your first design from the{" "}
+            <Link href="/portfolio" className="text-[#a6823f] font-medium underline">
+              Portfolio
+            </Link>{" "}
+            page.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
+            {designs.map((room, idx) => (
+              <Link key={room.id} href="/portfolio" className="block">
+                <motion.div
+                  initial={{ opacity: 0, y: 40 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{
+                    duration: 0.7,
+                    delay: idx * 0.15,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  whileHover={{ y: -8 }}
+                  className="group rounded-3xl overflow-hidden luxury-glass shadow-sm hover:shadow-xl transition-all duration-500 h-full cursor-pointer"
                 >
-                  {room.title}
-                </h3>
-              </div>
-            </motion.div>
-          ))}
-        </div>
+                  <div className="h-60 bg-gradient-to-br from-[#e9dcc9] via-[#f5ede1] to-[#d9c4a6] relative flex items-end p-5 overflow-hidden">
+                    {room.image_url && (
+                      <img
+                        src={room.image_url}
+                        alt={room.title}
+                        className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                      />
+                    )}
+                    <span className="relative z-10 px-3 py-1 rounded-full bg-[#fffdf9]/85 backdrop-blur-sm text-[11px] font-medium text-[#2c241d]">
+                      Free
+                    </span>
+                  </div>
+                  <div className="p-6">
+                    <p className="text-xs uppercase tracking-wider text-[#a6823f] mb-1">
+                      {room.category}
+                    </p>
+                    <h3
+                      className="text-xl font-semibold text-[#2c241d] group-hover:text-[#a6823f] transition-colors"
+                      style={{ fontFamily: "var(--font-playfair), serif" }}
+                    >
+                      {room.title}
+                    </h3>
+                  </div>
+                </motion.div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Bottom CTA Banner */}
