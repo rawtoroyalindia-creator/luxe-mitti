@@ -86,6 +86,9 @@ export default function PortfolioPage() {
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Prompt Popup Modal state
+  const [selectedDesign, setSelectedDesign] = useState<DesignItem | null>(null);
+
   // Pro Modal state
   const [showProModal, setShowProModal] = useState(false);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
@@ -330,12 +333,23 @@ export default function PortfolioPage() {
             <label className="block text-xs font-medium text-[#6e5f52] mb-1">
               Design Image
             </label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-              className="w-full text-xs text-[#6e5f52] file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[#f0e6d8] file:text-[#2c241d] hover:file:bg-[#e5d5be]"
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
+                className="text-xs text-[#6e5f52] file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[#f0e6d8] file:text-[#2c241d] hover:file:bg-[#e5d5be]"
+              />
+              {imageFile && (
+                <button
+                  type="button"
+                  onClick={() => setImageFile(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-xs font-medium text-red-700 hover:bg-red-100"
+                >
+                  <X className="w-3 h-3" /> Remove
+                </button>
+              )}
+            </div>
           </div>
 
           <button
@@ -366,7 +380,7 @@ export default function PortfolioPage() {
             return (
               <div
                 key={item.id}
-                className="relative group p-6 rounded-2xl bg-[#fffdf9]/85 border border-[#c6a15b]/25 shadow-sm hover:shadow-md transition-all"
+                className="relative group p-6 rounded-2xl bg-[#fffdf9]/85 border border-[#c6a15b]/25 shadow-sm hover:shadow-md transition-all flex flex-col"
               >
                 {/* Owner Delete Button (works for BOTH demo & uploaded designs) */}
                 {isOwner && (
@@ -429,30 +443,111 @@ export default function PortfolioPage() {
                     Mitti Pro
                   </button>
                 ) : (
-                  <div className="space-y-3">
-                    <p className="text-sm text-[#6e5f52] leading-relaxed">
+                  <div className="space-y-3 mt-auto">
+                    <p className="text-sm text-[#6e5f52] leading-relaxed line-clamp-3">
                       {item.prompt}
                     </p>
-                    <button
-                      onClick={() => handleCopyPrompt(item.id, item.prompt)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f0e6d8] border border-[#c6a15b]/30 text-xs font-medium text-[#2c241d] hover:bg-[#e5d5be] transition-colors"
-                    >
-                      {copiedId === item.id ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-green-700" />{" "}
-                          Copied!
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" /> Copy Prompt
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDesign(item)}
+                        className="text-xs font-semibold text-[#a6823f] hover:underline cursor-pointer"
+                      >
+                        View Prompt
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPrompt(item.id, item.prompt)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f0e6d8] border border-[#c6a15b]/30 text-xs font-medium text-[#2c241d] hover:bg-[#e5d5be] transition-colors cursor-pointer"
+                      >
+                        {copiedId === item.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-green-700" />{" "}
+                            Copied!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" /> Copy Prompt
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* View Full Prompt Popup Modal */}
+      {selectedDesign && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setSelectedDesign(null)}
+        >
+          <div
+            className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[#fffdf9] border border-[#c6a15b]/40 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedDesign(null)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-[#faf6f0] hover:bg-[#f0e6d8] text-[#2c241d] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {selectedDesign.image_url && (
+              <img
+                src={selectedDesign.image_url}
+                alt={selectedDesign.title}
+                className="mb-4 max-h-72 w-full rounded-2xl object-cover border border-[#c6a15b]/20"
+              />
+            )}
+
+            <p className="text-xs font-medium uppercase tracking-wider text-[#a6823f] mb-1">
+              {selectedDesign.category}
+            </p>
+            <h2
+              className="text-2xl font-semibold text-[#2c241d] mb-4"
+              style={{ fontFamily: "var(--font-playfair), serif" }}
+            >
+              {selectedDesign.title}
+            </h2>
+
+            <div className="max-h-60 overflow-y-auto rounded-xl bg-[#faf6f0] border border-[#c6a15b]/25 p-4 text-sm leading-relaxed text-[#4a3f35] whitespace-pre-line">
+              {selectedDesign.prompt}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedDesign(null)}
+                className="px-4 py-2 rounded-full border border-[#c6a15b]/40 text-xs font-medium text-[#2c241d] hover:bg-[#f0e6d8] cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopyPrompt(selectedDesign.id, selectedDesign.prompt)
+                }
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full gold-gradient text-[#fffdf9] text-xs font-semibold shadow-sm hover:shadow-md cursor-pointer"
+              >
+                {copiedId === selectedDesign.id ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" /> Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" /> Copy Full Prompt
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
